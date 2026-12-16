@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>دنیای مکعبی</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8ecbff;font-family:Tahoma,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+button{font:bold 15px Tahoma;color:#fff;background:#0007;border:2px solid #fff8;border-radius:8px;touch-action:none}
+#cross{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:26px;pointer-events:none}
+#bar{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);display:flex;gap:4px;direction:ltr}
+#bar button{width:42px;height:42px;padding:0;background-size:cover;image-rendering:pixelated}
+#bar .on{border:3px solid #ffe14a}
+#joy{position:fixed;left:20px;bottom:70px;width:120px;height:120px;border-radius:50%;background:#0004}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fffa}
+#act{position:fixed;right:14px;bottom:70px;display:grid;gap:8px}
+#act button{width:74px;height:48px}
+#msg{position:fixed;top:8px;width:100%;text-align:center;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
+</style>
+<div id="cross">+</div><div id="msg">برای نگاه کردن، صفحه را بکش</div>
+<div id="joy"><div id="knob"></div></div>
+<div id="act"><button id="brk">بشکن</button><button id="put">بساز</button><button id="jmp">پرش</button></div>
+<div id="bar"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+if(location.protocol==='file:')$('msg').textContent='بافت‌ها فقط روی سایت (مثل GitHub Pages) لود می‌شوند';
+const N=48,H=24,world=new Uint8Array(N*H*N);
+const names=['grass_top','grass_side','dirt','stone','wood','wood_top','leaves','planks'];
+const loader=new THREE.TextureLoader();
+const mats=names.map(n=>{const t=loader.load(n+'.png');t.magFilter=t.minFilter=THREE.NearestFilter;return new THREE.MeshBasicMaterial({map:t,vertexColors:true})});
+// block id -> [top, side, bottom]
+const B=[null,[0,1,2],[2,2,2],[3,3,3],[5,4,5],[6,6,6],[7,7,7]];
+const inside=(x,y,z)=>x>=0&&x<N&&y>=0&&y<H&&z>=0&&z<N;
+const get=(x,y,z)=>inside(x,y,z)?world[x+N*(z+N*y)]:0;
+const set=(x,y,z,v)=>{if(inside(x,y,z))world[x+N*(z+N*y)]=v};
+const seed=Math.random()*100;
+const height=(x,z)=>Math.floor(7+2.5*Math.sin(x/7+seed)+2.5*Math.cos(z/9+seed)+Math.sin((x+z)/5));
+for(let x=0;x<N;x++)for(let z=0;z<N;z++){const h=height(x,z);for(let y=0;y<=h;y++)set(x,y,z,y==h?1:y>h-3?2:3)}
+for(let i=0;i<30;i++){
+  const x=3+Math.random()*(N-6)|0,z=3+Math.random()*(N-6)|0,h=height(x,z);
+  if(Math.hypot(x-24,z-24)<4)continue;
+  for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++)for(let c=3;c<=5;c++)if(Math.abs(a)+Math.abs(b)+c<8)set(x+a,h+c,z+b,5);
+  for(let c=1;c<=4;c++)set(x,h+c,z,4);
+}
+const renderer=new THREE.WebGLRenderer();
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x8ecbff);scene.fog=new THREE.Fog(0x8ecbff,20,45);
+const cam=new THREE.PerspectiveCamera(75,1,.1,100);cam.rotation.order='YXZ';
+const resize=()=>{renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};
+onresize=resize;resize();
+// faces: direction, shade, 4 corners (bl, br, tl, tr)
+const F=[
+ [[1,0,0],.8,[[1,0,1],[1,0,0],[1,1,1],[1,1,0]]],
+ [[-1,0,0],.8,[[0,0,0],[0,0,1],[0,1,0],[0,1,1]]],
+ [[0,1,0],1,[[0,1,1],[1,1,1],[0,1,0],[1,1,0]]],
+ [[0,-1,0],.5,[[0,0,0],[1,0,0],[0,0,1],[1,0,1]]],
+ [[0,0,1],.65,[[0,0,1],[1,0,1],[0,1,1],[1,1,1]]],
+ [[0,0,-1],.65,[[1,0,0],[0,0,0],[1,1,0],[0,1,0]]]];
+let mesh;
+function build(){
+  const g=names.map(()=>({p:[],u:[],c:[]}));
+  for(let y=0;y<H;y++)for(let z=0;z<N;z++)for(let x=0;x<N;x++){
+    const id=get(x,y,z);if(!id)continue;
+    for(const [d,s,v] of F){
+      if(get(x+d[0],y+d[1],z+d[2]))continue;
+      const m=g[B[id][d[1]>0?0:d[1]<0?2:1]];
+      for(const i of [0,1,2,2,1,3]){m.p.push(x+v[i][0],y+v[i][1],z+v[i][2]);m.u.push(i&1,i>>1);m.c.push(s,s,s)}
+    }
+  }
+  const geo=new THREE.BufferGeometry(),p=[],u=[],c=[];let start=0;
+  g.forEach((m,i)=>{for(const q of m.p)p.push(q);for(const q of m.u)u.push(q);for(const q of m.c)c.push(q);geo.addGroup(start,m.p.length/3,i);start+=m.p.length/3});
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(u,2));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(c,3));
+  if(mesh){scene.remove(mesh);mesh.geometry.dispose()}
+  mesh=new THREE.Mesh(geo,mats);scene.add(mesh);
+}
+build();
+const pos={x:24.5,y:height(24,24)+1.1,z:24.5};let vy=0,ground=false,yaw=0,pitch=-.2,sel=1,jx=0,jy=0,jumping=false;
+const keys={};
+function hits(x,y,z){
+  for(let a=Math.floor(x-.3);a<=Math.floor(x+.3);a++)
+  for(let b=Math.floor(y);b<=Math.floor(y+1.7);b++)
+  for(let c=Math.floor(z-.3);c<=Math.floor(z+.3);c++)if(get(a,b,c))return true;
+  return false;
+}
+function edit(place){
+  const d=new THREE.Vector3(0,0,-1).applyEuler(cam.rotation);let prev;
+  for(let t=0;t<6;t+=.02){
+    const c=[cam.position.x+d.x*t,cam.position.y+d.y*t,cam.position.z+d.z*t].map(Math.floor);
+    if(get(...c)){
+      if(!place)set(...c,0);
+      else if(prev){set(...prev,sel);if(hits(pos.x,pos.y,pos.z))set(...prev,0)}
+      build();return;
+    }
+    prev=c;
+  }
+}
+[1,2,3,4,5,6].forEach(id=>{
+  const b=document.createElement('button');
+  b.style.backgroundImage=`url(${names[B[id][1]]}.png)`;
+  b.onpointerdown=()=>{sel=id;[...$('bar').children].forEach(e=>e.classList.toggle('on',e===b))};
+  if(id===1)b.className='on';$('bar').appendChild(b);
+});
+$('brk').onpointerdown=()=>edit(false);$('put').onpointerdown=()=>edit(true);
+$('jmp').onpointerdown=()=>jumping=true;
+$('jmp').onpointerup=$('jmp').onpointercancel=$('jmp').onpointerleave=()=>jumping=false;
+const joy=$('joy'),knob=$('knob');
+function stick(e){
+  const r=joy.getBoundingClientRect();let x=(e.clientX-r.left-60)/45,y=(e.clientY-r.top-60)/45;
+  const l=Math.max(1,Math.hypot(x,y));jx=x/l;jy=y/l;knob.style.transform=`translate(${jx*35}px,${jy*35}px)`;
+}
+joy.onpointerdown=e=>{joy.setPointerCapture(e.pointerId);stick(e)};
+joy.onpointermove=e=>{if(joy.hasPointerCapture(e.pointerId))stick(e)};
+joy.onpointerup=joy.onpointercancel=()=>{jx=jy=0;knob.style.transform=''};
+const cv=renderer.domElement;let look=null;
+cv.onpointerdown=e=>{
+  if(e.pointerType==='mouse'){
+    if(document.pointerLockElement)edit(e.button===2);else cv.requestPointerLock();
+  }else{look={id:e.pointerId,x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)}
+};
+const turn=(dx,dy,s)=>{yaw-=dx*s;pitch=Math.max(-1.5,Math.min(1.5,pitch-dy*s))};
+cv.onpointermove=e=>{
+  if(document.pointerLockElement)turn(e.movementX,e.movementY,.0025);
+  else if(look&&look.id===e.pointerId){turn(e.clientX-look.x,e.clientY-look.y,.006);look.x=e.clientX;look.y=e.clientY}
+};
+cv.onpointerup=cv.onpointercancel=()=>look=null;
+oncontextmenu=e=>e.preventDefault();
+onkeydown=e=>keys[e.code]=true;onkeyup=e=>keys[e.code]=false;
+let last=performance.now();
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  const f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-jy,s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+jx;
+  const dx=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*5*dt,dz=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*5*dt;
+  if(!hits(pos.x+dx,pos.y,pos.z))pos.x=Math.max(.3,Math.min(N-.3,pos.x+dx));
+  if(!hits(pos.x,pos.y,pos.z+dz))pos.z=Math.max(.3,Math.min(N-.3,pos.z+dz));
+  if(ground&&(jumping||keys.Space))vy=8;
+  vy-=22*dt;ground=false;
+  if(!hits(pos.x,pos.y+vy*dt,pos.z))pos.y+=vy*dt;else{if(vy<0){ground=true;pos.y=Math.floor(pos.y+vy*dt)+1}vy=0}
+  cam.position.set(pos.x,pos.y+1.6,pos.z);cam.rotation.set(pitch,yaw,0);
+  renderer.render(scene,cam);requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</html>
